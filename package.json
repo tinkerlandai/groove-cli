@@ -1,0 +1,25 @@
+{
+  "name": "@groove-work/cli",
+  "version": "1.0.0",
+  "description": "Groove 命令行：品牌、找爆款、复刻视频、批量评测（groove.work）",
+  "type": "module",
+  "bin": {
+    "groove": "groove.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.8.2"
+  },
+  "files": [
+    "**/*.js",
+    "README.md",
+    "skills/"
+  ],
+  "homepage": "https://groove.work",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tinkerlandai/groove-cli.git"
+  }
+}

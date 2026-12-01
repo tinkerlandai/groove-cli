@@ -1,0 +1,64 @@
+# groove —— Groove 命令行
+
+用命令行调用 [Groove](https://groove.work) 的复刻能力：建品牌、找爆款、复刻视频（脚本 → 报价 → 制作 → 下载）、回答导演提问、改脚本或改成片、查积分和花费，以及批量评测。
+
+它只调用 groove.work 的公开接口，用团队的 **API 密钥** 登录。本机不保存任何服务器密钥。
+
+## 安装
+
+需要 Node.js 22 或更新版本。
+
+```bash
+npm i -g github:tinkerlandai/groove-cli
+groove version
+```
+
+以后会发布到 npm（`npm i -g @groove-work/cli`）。
+
+## 登录
+
+1. 打开 https://groove.work →「团队」→「API 密钥」，生成一个密钥。只有团队所有者能生成，密钥只显示一次，以 `gk_live_` 开头。生成时可以设置积分上限，这个密钥最多只能花这么多积分。
+2. 运行 `groove login --env prod`，粘贴密钥。密钥保存在 `~/.config/groove/config.json`，文件权限 0600。
+
+在 CI 里也可以不登录，直接设置环境变量 `GROOVE_ENV=prod` 和 `GROOVE_API_KEY=gk_live_…`。
+
+密钥以生成它的人的身份为团队工作，照常扣团队积分。它不能管理密钥、买积分、管理成员或账号。不用了就在「团队」页吊销。
+
+## 常用命令
+
+```bash
+groove whoami                       # 账号、团队，以及密钥的积分上限、已用、剩余
+groove credits                      # 团队积分：可用、冻结中、即将过期
+groove usage --since 7d             # 花费明细：按任务 / 找爆款 / 品牌汇总
+groove jobs create --url https://www.tiktok.com/@x/video/123 --language 中文 --wait
+groove jobs quote <任务id>
+groove jobs approve <任务id> --max-credits 60
+groove jobs show <任务id> --wait --until delivered
+groove jobs download <任务id> --to ./out
+```
+
+完整命令见 `groove help` 和 `skills/groove/references/commands.md`。
+
+## 批量评测
+
+```bash
+groove batch run eval.yaml --concurrency 3 --until delivered --max-credits 60 --max-total 600
+groove batch status eval.yaml
+groove usage --batch eval.yaml
+```
+
+清单格式、字段和结果说明见 `skills/groove/references/batch.md`。
+
+## 限制
+
+- **积分上限**：每个密钥可以设积分上限。开始写脚本、确认制作、改脚本、改成片、找爆款之前，都会先核对剩余额度，超出就拒绝（402）。
+- **频率限制**：每个密钥每分钟、每小时新建的任务数有上限，同时进行的任务数也有上限。超出时网站返回 429，命令行会自动等待后重试。
+- **版本**：命令行太旧时，网站会要求升级（426），重新运行安装命令即可。
+
+## 在 Claude Code 里用
+
+把 `skills/groove` 复制到 `~/.claude/skills/groove`，之后就可以直接对 Claude 说「用 Groove 复刻这条视频」。
+
+## 许可证
+
+待定。

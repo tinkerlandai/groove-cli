@@ -1,0 +1,51 @@
+# groove commands
+
+All commands take `--env dev|prod` (default: the last login) and `--json`. Exit code 0 ok, 1 error, 2 wrong usage.
+
+## Sign-in
+- `groove version` — this CLI's version
+- `groove login --env prod [--key gk_live_…]` — key from https://groove.work → 团队 → API 密钥. Saved to `~/.config/groove/config.json` (mode 0600).
+  Or set `GROOVE_ENV` and `GROOVE_API_KEY` (CI).
+- `groove whoami` — account, team, site version, and the key's 积分上限 / used / left
+- `groove credits` — available, held (frozen for running work) and the next expiry
+- `groove usage [--since 7d] [--job <id>] [--batch <manifest>] [--detail] [--limit N]` — what was spent, summed per job /
+  找爆款 batch / brand with its stages (写脚本, 生成视频, 修改成片, 初筛, 精判…); `--detail` lists every record. Ends with the
+  total charged and still held. `groove jobs show <id>` also prints the job's charged and held credits per stage.
+
+## Brands
+- `groove brands list`
+- `groove brands create --site <url> [--note "…"] [--wait]` or `--describe "brand without a site"`
+- `groove brands show <brandId> [--wait]`
+- `groove brands photo <brandId> <image>…` — adds product photos to the brand library
+
+## 找爆款
+- `groove discover start <brandId> [--min-views N] [--days N] [--market cn|global]`
+- `groove discover list <brandId>`
+- `groove discover show <discoveryId> [--wait]` — picks with `ref` = `<discoveryId>:<candidateId>`
+
+## Jobs
+`groove jobs create` — exactly one reference:
+- `--url <link>` (TikTok, 抖音, Instagram, YouTube, X…), `--file <video>` (uploaded), or `--candidate <discoveryId>:<candidateId>`
+
+Options (same as the website's 原片复刻 form):
+- `--brand <brandId>` remake inside a brand; `--use-brand` to put the brand in (its product photos and `--selling-point "…"` come along)
+- `--note "…"` 补充要求; `--language 中文`; `--duration "15 秒以内"`; `--style "…"`
+- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5 | minimax-h3` (生成模型)
+- `--director sonnet | opus | haiku | gemini-…` (脚本模型); `--resolution 480p|720p|1080p`; `--keyframes` (关键帧预览)
+- `--avatar <image>` 人物形象 (needs `--avatar-rights`: 我确认有权使用此人物形象); `--product <image>`…; `--screen <image>`… 产品界面; `--footage <video|image>`… 剪进成片的素材
+- `--reference <video file or link>`… 其他视频, each followed by its own `--segment 3-8`, `--aspects camera,pacing` (look, camera, pacing, story, sound) and `--use borrow|cut` (借鉴 / 剪进成片), matched by position
+- `--wait` waits for the script (or the director's questions)
+
+Then:
+- `groove jobs list [--limit N]`
+- `groove jobs show <id> [--wait [--until plan|delivered]]`
+- `groove jobs quote <id>` — 约 X 积分，最多 Y 积分
+- `groove jobs approve <id> --max-credits N [--note "…"]` — refuses when the quote's maximum is over N
+- `groove jobs answer <id> [--answer <questionId>=<text>]… [--note "…"] [--product|--screen|--footage <file>]… [--skip]`
+- `groove jobs revise <id> "<instruction>" [files]` — new script version (before approval)
+- `groove jobs edit <id> "<instruction>" [files]` — new video version (after delivery)
+- `groove jobs download <id> [--to dir] [--files final.mp4,PLAN.md,quote.json,poster.jpg]`
+
+## States
+queued → starting → planning → (plan_question ↔ answers) → plan_ready → (approve) → queued_produce → starting_produce →
+producing → finalizing → delivered. Also blocked (production stopped; see `error`) and failed.

@@ -1,0 +1,428 @@
+#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+
+import { UsageError, bool, list, number, parseArgs, text } from "./lib/args.js";
+                                           
+import { ApiError, client } from "./lib/client.js";
+                                              
+import { SITES, configPath, keyProblem, parseEnv, readConfig, target, writeConfig } from "./lib/config.js";
+import { createRemake, uploadAssets } from "./lib/remake.js";
+import { CLI_VERSION } from "./version.js";
+                                                           
+import { loadState, readManifest, runBatch, saveState, statePath, summary, toCsv } from "./lib/batch.js";
+                                                      
+import { byJob, grouped, holdingsOf, sinceOf, spendSince, totals } from "./lib/usage.js";
+                                            
+
+
+const HELP = `groove —— Groove 复刻流程的命令行
+
+登录
+  groove login --env dev|prod [--key gk_…]   保存 API 密钥（网站「团队」页生成）
+  groove whoami
+  groove credits                                  可用、冻结中、即将过期的积分
+  groove usage [--since 7d] [--job <任务id>] [--batch <清单>] [--detail] [--limit N]
+                                                  花费：按任务 / 找爆款 / 品牌汇总（--detail 逐笔），最后合计
+
+品牌
+  groove brands list
+  groove brands create --site <官网> [--note "…"]   或  --describe "没有官网时的品牌介绍"
+  groove brands show <品牌id> [--wait]
+  groove brands photo <品牌id> <图片…>             上传产品图到品牌库
+
+找爆款
+  groove discover start <品牌id> [--min-views N] [--days N] [--market cn|global]
+  groove discover list <品牌id>
+  groove discover show <批次id> [--wait]           列出挑出的视频（<批次id>:<视频id> 可直接复刻）
+
+复刻
+  groove jobs create (--url <链接> | --file <视频> | --candidate <批次id>:<视频id>)
+      [--brand <品牌id> [--use-brand] [--selling-point "…"]…] [--note "…"]
+      [--language 中文] [--duration "15 秒以内"] [--style "…"]
+      [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2-fast|minimax-h3] [--director sonnet|opus|…]
+      [--resolution 480p|720p|1080p] [--keyframes]
+      [--avatar 图] [--avatar-rights] [--product 图]… [--screen 图]… [--footage 视频]…
+      [--reference 视频或链接 [--segment 3-8] [--aspects camera,pacing] [--use borrow|cut]]…
+      [--wait]
+  groove jobs list [--limit N]
+  groove jobs show <任务id> [--wait [--until plan|delivered]]
+  groove jobs quote <任务id>
+  groove jobs approve <任务id> --max-credits N [--note "…"]
+  groove jobs answer <任务id> [--answer <问题id>=<回答>]… [--note "…"] [--product 图]… [--footage 视频]… [--skip]
+  groove jobs revise <任务id> "<怎么改脚本>" [--product 图]… [--footage 视频]…
+  groove jobs edit <任务id> "<成片怎么改>" [--footage 视频]…
+  groove jobs download <任务id> [--to 目录] [--files final.mp4,PLAN.md,quote.json]
+
+批量评测
+  groove batch run <清单.json|.jsonl|.csv|.yaml> [--concurrency 2] [--until plan|delivered]
+      [--max-credits N] [--max-total N] [--results 目录] [--batch 标签]
+  groove batch status <清单>
+
+通用：--env dev|prod 选环境，--json 输出 JSON。退出码：0 成功，1 出错，2 用法不对。`;
+
+                             
+const print = (o     , value         , human              ) => console.log(o.json ? JSON.stringify(value, null, 2) : human());
+
+                                                                                                               
+                                                                                             
+
+const waitNote = (o     ) => (seconds        , why        ) => { if (!o.json) console.error(`${why || "请求太频繁"}：${seconds} 秒后重试`); };
+function keyLine(me    )         {
+  if (!me.key) return "";
+  const used = me.keySpent ? Math.round((me.keySpent.charged + me.keySpent.held) * 100) / 100 : undefined;
+  const cap = me.key.creditCap === undefined ? "不设上限" : `上限 ${me.key.creditCap} 积分`;
+  return `\n密钥「${me.key.name}」：${used === undefined ? "" : `已用 ${used} 积分（已扣 ${me.keySpent .charged}，冻结中 ${me.keySpent .held}） · `}${cap}${
+    me.key.creditCap !== undefined && used !== undefined ? ` · 还剩 ${Math.max(0, Math.round((me.key.creditCap - used) * 100) / 100)}` : ""}`;
+}
+                                                                                                                                                     
+                                                                                                                             
+                                                                                                                 
+
+const STATE_NAMES                         = { queued: "排队中", starting: "准备中", planning: "写脚本中", plan_question: "导演提问，等你回答", plan_ready: "脚本好了，待确认",
+  queued_produce: "制作排队中", starting_produce: "准备制作", producing: "制作中", finalizing: "收尾中", delivered: "已交付", blocked: "制作中止", failed: "失败" };
+const stateName = (s        ) => `${STATE_NAMES[s] ?? s}（${s}）`;
+
+async function main(argv          )                {
+  const { positionals, flags } = parseArgs(argv);
+  const o      = { json: bool(flags, "json") };
+  const [group, action, ...rest] = positionals;
+  if (group === "version" || bool(flags, "version")) { console.log(CLI_VERSION); return; }
+  if (!group || group === "help" || bool(flags, "help")) { console.log(HELP); return; }
+  if (group === "login") return login(flags, o);
+  const api = client(target(text(flags, "env")), { ...(text(flags, "batch") ? { batch: text(flags, "batch")  } : {}), onWait: waitNote(o) });
+  switch (group) {
+    case "whoami": {
+      const me = await api.json    ("GET", "/api/me");
+      return print(o, { env: api.target.env, url: api.target.url, cli: CLI_VERSION, ...me },
+        () => `${me.email} · 团队「${me.team?.name ?? "—"}」 · ${api.target.env}（${api.target.url}）${me.version ? ` · 网站版本 ${me.version}` : ""} · 命令行 ${CLI_VERSION}${keyLine(me)}`);
+    }
+    case "credits": return credits(api, o);
+    case "usage": return usage(api, flags, o);
+    case "brands": return brands(api, action, rest, flags, o);
+    case "discover": return discover(api, action, rest, flags, o);
+    case "jobs": return jobs(api, action, rest, flags, o);
+    case "batch": return batch(api, action, rest, flags, o);
+    default: throw new UsageError(`不认识的命令：${group}。运行 groove help 查看用法`);
+  }
+}
+
+async function login(flags       , o     )                {
+  const env = parseEnv(text(flags, "env"));
+  if (!env) throw new UsageError("请用 --env dev（测试环境 dev.groove.work）或 --env prod（正式环境 groove.work）");
+  let key = text(flags, "key") ?? process.env.GROOVE_API_KEY;
+  if (!key) {
+    if (!process.stdin.isTTY) throw new UsageError("没有终端可输入：用 --key 或环境变量 GROOVE_API_KEY 传入密钥");
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    key = (await rl.question(`粘贴 ${SITES[env]} 「团队」页生成的 API 密钥：`)).trim();
+    rl.close();
+  }
+  const problem = keyProblem(key, env);
+  if (problem) throw new Error(problem);
+  const url = text(flags, "url");
+  const me = await client({ env, key, url: (url ?? SITES[env]).replace(/\/+$/u, "") }).json    ("GET", "/api/me");
+  const config = readConfig();
+  writeConfig({ current: env, envs: { ...config.envs, [env]: { key, ...(url ? { url } : {}) } } });
+  print(o, { env, email: me.email, team: me.team, config: configPath() }, () => `已登录 ${env}：${me.email} · 团队「${me.team?.name ?? "—"}」。密钥保存在 ${configPath()}`);
+}
+
+async function credits(api        , o     )                {
+  const b = await api.json                                            ("GET", "/api/billing");
+  if (b.disabled) return print(o, { disabled: true }, () => "这个环境没有开启计费");
+  const h = holdingsOf(b.holdings);
+  print(o, h ?? { holdings: b.holdings }, () => (h ? [`可用 ${h.available} 积分`, `冻结中 ${h.held} 积分（进行中的任务先冻结，结束后按实际用量扣，多退少补）`,
+    ...(h.debt ? [`欠 ${h.debt} 积分`] : []), ...(h.expiresAt ? [`最近一批积分 ${h.expiresAt.slice(0, 10)} 过期`] : [])].join("\n") : "没有读到积分"));
+}
+
+const day = (iso        ) => iso.replace("T", " ").slice(0, 16);
+const STATUS_NAMES                         = { settled: "已扣", reserved: "冻结中", pending: "结算中", failed: "未扣" };
+
+async function usage(api        , flags       , o     )                {
+  const job = text(flags, "job"), manifest = text(flags, "batch"), limit = number(flags, "limit");
+  let since = sinceOf(text(flags, "since"));
+  let jobIds                         ;
+  if (job) {
+    jobIds = new Set([job]);
+    const j = await api.json     ("GET", `/api/jobs/${job}`);
+    since ??= j.createdAt;
+  } else if (manifest) {
+    const state = loadState(manifest, "plan");
+    const items = Object.values(state.items).filter((i) => i.jobId);
+    if (!items.length) throw new Error(`清单 ${manifest} 还没有创建过任务（找不到 ${statePath(manifest)} 里的任务）`);
+    jobIds = new Set(items.map((i) => i.jobId ));
+    since ??= items.map((i) => i.createdAt).filter((t)              => !!t).sort()[0];
+  } else since ??= sinceOf("30d");
+  let list = (await spendSince(api, since)).filter((r) => !jobIds || (r.jobId && jobIds.has(r.jobId)));
+  if (limit) list = list.slice(0, limit);
+  const sum = totals(list);
+  const scope = job ? `任务 ${job}` : manifest ? `批次清单 ${manifest}（${jobIds .size} 个任务）` : `${since ? `${day(since)} 以来` : "全部"}`;
+  const groups = grouped(list);
+  print(o, { scope, since, totals: sum, groups, ...(bool(flags, "detail") ? { records: list } : {}) }, () => [
+    ...(bool(flags, "detail")
+      ? list.map((r       ) => `${day(r.at)}  ${r.stage}  ${r.jobId ?? r.discoveryId ?? r.brandId ?? ""}  ${STATUS_NAMES[r.status] ?? r.status}  ${r.charged || r.held} 积分`)
+      : groups.map((g) => `${day(g.at)}  ${g.kind}  ${g.target}  已扣 ${g.charged}${g.held ? `，冻结中 ${g.held}` : ""}  （${Object.entries(g.stages).map(([k, v]) => `${k} ${v}`).join("，")}；${g.count} 笔）`)),
+    `${scope}：已扣 ${sum.charged} 积分，冻结中 ${sum.held} 积分（共 ${sum.count} 笔）`].join("\n"));
+}
+
+async function waitFor                             (read                  , done                   , o     , label        )             {
+  let delay = 5_000, last = "";
+  for (;;) {
+    const v = await read();
+    if (v.state !== last && !o.json) console.error(`${label}：${stateName(v.state)}`);
+    last = v.state;
+    if (done(v)) return v;
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(30_000, Math.round(delay * 1.5));
+  }
+}
+
+async function brands(api        , action                    , rest          , flags       , o     )                {
+                                                                                                 
+  if (action === "list") {
+    const list = await api.json         ("GET", "/api/brands");
+    return print(o, list, () => list.map((b) => `${b.id}  ${b.name ?? ""}  ${b.state}  ${b.siteUrl ?? ""}`).join("\n") || "还没有品牌");
+  }
+  if (action === "create") {
+    const site = text(flags, "site"), describe = text(flags, "describe");
+    if (!site && !describe) throw new UsageError("给 --site <官网>，或没有官网时 --describe \"品牌介绍\"");
+    const b = await api.json       ("POST", "/api/brands", describe ? { describe: { text: describe } } : { siteUrl: site, note: text(flags, "note") ?? "" });
+    const done = bool(flags, "wait") ? await waitFor(() => api.json       ("GET", `/api/brands/${b.id}`), (x) => x.state !== "analyzing", o, `品牌 ${b.id}`) : b;
+    return print(o, done, () => `品牌 ${done.id}：${done.state === "analyzing" ? "分析中（groove brands show " + done.id + " --wait 等它完成）" : done.state}`);
+  }
+  if (action === "show") {
+    const id = need(rest[0], "品牌 id");
+    const b = bool(flags, "wait") ? await waitFor(() => api.json       ("GET", `/api/brands/${id}`), (x) => x.state !== "analyzing", o, `品牌 ${id}`)
+      : await api.json       ("GET", `/api/brands/${id}`);
+    return print(o, b, () => `${b.id}  ${b.name ?? ""}  ${b.state}\n${b.oneLiner ?? ""}`);
+  }
+  if (action === "photo") {
+    const id = need(rest[0], "品牌 id");
+    const files = rest.slice(1);
+    if (!files.length) throw new UsageError("给至少一张图片");
+    const done = [];
+    for (const file of files) {
+      const form = new FormData();
+      const { readFileSync } = await import("node:fs");
+      const { basename } = await import("node:path");
+      form.set("file", new Blob([readFileSync(file)]), basename(file));
+      const res = await fetch(`${api.target.url}/api/brands/${id}/photos`, { method: "POST", body: form, headers: { authorization: `Bearer ${api.target.key}` } });
+      const body = await res.json().catch(() => ({}))                      ;
+      if (!res.ok) throw new ApiError(body.error ?? `HTTP ${res.status}`, res.status);
+      done.push(file);
+    }
+    return print(o, { uploaded: done }, () => `已上传 ${done.length} 张到品牌库`);
+  }
+  throw new UsageError("brands 的子命令：list / create / show / photo");
+}
+
+                                                                                                                                                                                                        
+                                                                                                                                   
+
+async function discover(api        , action                    , rest          , flags       , o     )                {
+  if (action === "start") {
+    const brand = need(rest[0], "品牌 id");
+    const market = text(flags, "market");
+    const d = await api.json           ("POST", `/api/brands/${brand}/discover`, {
+      ...(number(flags, "min-views") !== undefined ? { minViews: number(flags, "min-views") } : {}),
+      ...(number(flags, "days") !== undefined ? { days: number(flags, "days") } : {}), ...(market ? { market } : {}) });
+    return print(o, d, () => `已开始找爆款：批次 ${d.id}（约 10–15 分钟）。groove discover show ${d.id} --wait 等结果`);
+  }
+  if (action === "list") {
+    const brand = need(rest[0], "品牌 id");
+    const runs = await api.json             ("GET", `/api/brands/${brand}/discoveries`);
+    return print(o, runs, () => runs.map((d) => `${d.id}  ${d.state}  挑出 ${d.picks?.length ?? 0} 条`).join("\n") || "还没有找过");
+  }
+  if (action === "show") {
+    const id = need(rest[0], "批次 id");
+    const d = bool(flags, "wait") ? await waitFor(() => api.json           ("GET", `/api/discoveries/${id}`), (x) => x.state === "done" || x.state === "failed", o, `批次 ${id}`)
+      : await api.json           ("GET", `/api/discoveries/${id}`);
+    const pool = new Map([...(d.candidates ?? []), ...(d.shortlist ?? [])].map((c) => [c.id, c]));
+    const picks = (d.picks ?? []).map((pid) => ({ ...pool.get(pid), id: pid, ref: `${d.id}:${pid}`, judged: d.judged?.[pid] }));
+    return print(o, { id: d.id, state: d.state, ...(d.error ? { error: d.error } : {}), picks }, () => [`批次 ${d.id}：${d.state}${d.error ? `（${d.error}）` : ""}`,
+      ...picks.map((p, i) => `${i + 1}. ${p.ref}  ${p.platform ?? ""}  ${p.views ?? "?"} 播放  ${p.title ?? ""}\n   ${p.url ?? ""}`)].join("\n"));
+  }
+  throw new UsageError("discover 的子命令：start / list / show");
+}
+
+const filesAs = (flags       , name        , role      )          => list(flags, name).map((file) => ({ file: resolve(file), role }));
+
+function references(flags       )          {
+  const refs = list(flags, "reference"), segments = list(flags, "segment"), aspects = list(flags, "aspects"), uses = list(flags, "use");
+  return refs.map((src, i) => {
+    const link = /^https?:\/\//u.test(src);
+    const use = uses[i] ?? "borrow";
+    return { ...(link ? { link: src } : { file: resolve(src) }), role: use === "cut" ? "footage" : "inspiration",
+      ...(segments[i] ? { segment: segments[i] } : {}), ...(aspects[i] ? { aspects: [aspects[i] ] } : {}) };
+  });
+}
+
+function remakeOf(flags       )         {
+  const file = text(flags, "file");
+  return {
+    ...(text(flags, "url") ? { url: text(flags, "url")  } : {}), ...(file ? { file: resolve(file) } : {}), ...(text(flags, "candidate") ? { candidate: text(flags, "candidate")  } : {}),
+    ...(text(flags, "brand") ? { brand: text(flags, "brand")  } : {}), ...(bool(flags, "use-brand") ? { useBrand: true } : {}),
+    ...(text(flags, "note") ? { note: text(flags, "note")  } : {}), ...(list(flags, "selling-point").length ? { sellingPoints: list(flags, "selling-point") } : {}),
+    ...(text(flags, "language") ? { language: text(flags, "language")  } : {}), ...(text(flags, "duration") ? { duration: text(flags, "duration")  } : {}),
+    ...(text(flags, "style") ? { style: text(flags, "style")  } : {}), ...(text(flags, "model") ? { model: text(flags, "model")  } : {}),
+    ...(text(flags, "director") ? { director: text(flags, "director")  } : {}), ...(text(flags, "resolution") ? { resolution: text(flags, "resolution")  } : {}),
+    ...(bool(flags, "keyframes") ? { keyframes: true } : {}), ...(bool(flags, "avatar-rights") ? { avatarRights: true } : {}),
+    assets: [...filesAs(flags, "avatar", "avatar"), ...filesAs(flags, "product", "product"), ...filesAs(flags, "screen", "screen"), ...filesAs(flags, "footage", "footage"), ...references(flags)],
+  };
+}
+
+const PLAN_DONE = new Set(["plan_question", "plan_ready", "delivered", "failed", "blocked"]);
+const ALL_DONE = new Set(["plan_question", "delivered", "failed", "blocked"]);
+
+function showJob(j     )         {
+  const lines = [`${j.id}  ${stateName(j.state)}${j.version ? `  版本 ${j.version}` : ""}`];
+  if (j.error) lines.push(`原因：${j.error}`);
+  if (j.questions) lines.push("导演的问题（groove jobs answer " + j.id + " --answer <问题id>=<回答>）：",
+    ...j.questions.items.map((q) => `  [${q.id}] ${q.question}${q.options?.length ? `（可选：${q.options.join(" / ")}）` : ""}${q.wants && q.wants !== "text" ? `（需要上传${q.wants === "image" ? "图片" : "视频"}）` : ""}`));
+  if (j.state === "plan_ready") lines.push(`脚本好了：groove jobs quote ${j.id} 看报价，groove jobs download ${j.id} --files PLAN.md 看脚本`);
+  if (j.state === "delivered") lines.push(`成片：groove jobs download ${j.id}`);
+  return lines.join("\n");
+}
+
+async function teamId(api        )                  {
+  const me = await api.json    ("GET", "/api/me");
+  if (!me.team) throw new Error("这个密钥没有对应的团队");
+  return me.team.id;
+}
+
+async function download(api        , id        , dir        , names                   )                    {
+  mkdirSync(dir, { recursive: true });
+  const done           = [];
+  for (const name of names) {
+    const dest = join(dir, name);
+    if (name === "quote.json") {
+      const q = await api.json                        ("GET", `/api/jobs/${id}/quote`).catch(() => undefined);
+      if (q?.estimate) { writeFileSync(dest, JSON.stringify(q, null, 2) + "\n"); done.push(dest); }
+      continue;
+    }
+    try { await api.download(`/api/jobs/${id}/files/${name}`, dest); done.push(dest); }
+    catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+  }
+  return done;
+}
+
+async function jobs(api        , action                    , rest          , flags       , o     )                {
+  if (action === "create") {
+    const job = await createRemake     (api, await teamId(api), remakeOf(flags));
+    if (!bool(flags, "wait")) return print(o, job, () => `已创建任务 ${job.id}（${stateName(job.state)}）。groove jobs show ${job.id} --wait 等脚本`);
+    const done = await waitFor(() => api.json     ("GET", `/api/jobs/${job.id}`), (j) => PLAN_DONE.has(j.state), o, `任务 ${job.id}`);
+    return print(o, done, () => showJob(done));
+  }
+  if (action === "list") {
+    const all = await api.json       ("GET", `/api/jobs?limit=${number(flags, "limit") ?? 50}`);
+    return print(o, all, () => all.map((j) => `${j.id}  ${stateName(j.state)}  ${j.input?.url ?? j.input?.name ?? ""}`).join("\n") || "还没有任务");
+  }
+  const id = need(rest[0], "任务 id");
+  if (action === "show") {
+    const until        = text(flags, "until") === "delivered" ? "delivered" : "plan";
+    const j = bool(flags, "wait") ? await waitFor(() => api.json     ("GET", `/api/jobs/${id}`), (x) => (until === "plan" ? PLAN_DONE : ALL_DONE).has(x.state), o, `任务 ${id}`)
+      : await api.json     ("GET", `/api/jobs/${id}`);
+    const spent = byJob(await spendSince(api, j.createdAt)).get(id) ?? { charged: 0, held: 0, count: 0, stages: {} };
+    return print(o, { ...j, credits: spent }, () => [showJob(j), `积分：已扣 ${spent.charged}，冻结中 ${spent.held}${Object.keys(spent.stages).length
+      ? `（${Object.entries(spent.stages).map(([k, v]) => `${k} ${v}`).join("，")}）` : ""}`].join("\n"));
+  }
+  if (action === "quote") {
+    const q = await api.json                                                                                                   ("GET", `/api/jobs/${id}/quote`);
+    return print(o, q, () => (q.estimate ? `制作预计约 ${q.estimate.typical ?? q.estimate.maxCredits} 积分，最多 ${q.estimate.maxCredits} 积分（多退少补）` : q.estimateError ?? "报价已生成，但没有积分估算"));
+  }
+  if (action === "approve") {
+    const cap = number(flags, "max-credits");
+    if (cap === undefined) throw new UsageError("确认制作会扣积分：用 --max-credits N 写明最多愿意花多少积分");
+    const q = await api.json                                                ("GET", `/api/jobs/${id}/quote`);
+    if (!q.estimate) throw new Error("还拿不到积分估算，不能确认；稍后再试");
+    if (Number(q.estimate.maxCredits) > cap) throw new Error(`报价最多 ${q.estimate.maxCredits} 积分，超过 --max-credits ${cap}，没有确认`);
+    const j = await api.json     ("POST", `/api/jobs/${id}/approve`, { ...(text(flags, "note") ? { note: text(flags, "note") } : {}) });
+    return print(o, j, () => `已确认制作（最多 ${q.estimate .maxCredits} 积分）：${stateName(j.state)}`);
+  }
+  if (action === "answer") {
+    const answers = list(flags, "answer").map((a) => {
+      const eq = a.indexOf("=");
+      if (eq < 1) throw new UsageError(`--answer 的格式是 <问题id>=<回答>，收到「${a}」`);
+      return { id: a.slice(0, eq), text: a.slice(eq + 1) };
+    });
+    const footage = await uploadAssets(api, await teamId(api), [...filesAs(flags, "product", "product"), ...filesAs(flags, "screen", "screen"), ...filesAs(flags, "footage", "footage")]);
+    const j = await api.json     ("POST", `/api/jobs/${id}/answers`, { answers, ...(text(flags, "note") ? { note: text(flags, "note") } : {}),
+      ...(footage.length ? { footage } : {}), ...(bool(flags, "skip") ? { skip: true } : {}) });
+    return print(o, j, () => `已提交回答，导演继续写脚本：${stateName(j.state)}`);
+  }
+  if (action === "revise" || action === "edit") {
+    const instruction = need(rest[1], action === "revise" ? "怎么改脚本" : "成片怎么改");
+    const footage = await uploadAssets(api, await teamId(api), [...filesAs(flags, "product", "product"), ...filesAs(flags, "screen", "screen"), ...filesAs(flags, "footage", "footage")]);
+    const j = await api.json     ("POST", `/api/jobs/${id}/${action}`, { instruction, ...(text(flags, "director") ? { director: text(flags, "director") } : {}), ...(footage.length ? { footage } : {}) });
+    return print(o, j, () => `${action === "revise" ? "已开始改脚本" : "已开始修改成片"}：${stateName(j.state)}`);
+  }
+  if (action === "download") {
+    const names = (text(flags, "files") ?? "final.mp4,PLAN.md,quote.json,poster.jpg").split(",").map((s) => s.trim()).filter(Boolean);
+    const paths = await download(api, id, resolve(text(flags, "to") ?? id), names);
+    return print(o, { files: paths }, () => (paths.length ? paths.join("\n") : "没有可下载的文件（脚本或成片还没出来）"));
+  }
+  throw new UsageError("jobs 的子命令：create / list / show / quote / approve / answer / revise / edit / download");
+}
+
+async function batch(api        , action                    , rest          , flags       , o     )                {
+  const manifest = need(rest[0], "清单文件");
+  const until        = text(flags, "until") === "delivered" ? "delivered" : "plan";
+  const items = readManifest(manifest);
+  const state = loadState(manifest, until, text(flags, "batch"));
+  const results = resolve(text(flags, "results") ?? join(resolve(manifest, ".."), `${state.batch}-results`));
+  let spent                                      ;
+  const readSpent = async () => {
+    const since = Object.values(state.items).map((i) => i.createdAt).filter((t)              => !!t).sort()[0];
+    if (since) spent = byJob(await spendSince(api, since));
+  };
+  const writeSummary = () => {
+    mkdirSync(results, { recursive: true });
+    const rows = summary(items, state, spent);
+    writeFileSync(join(results, "summary.json"), JSON.stringify(rows, null, 2) + "\n");
+    writeFileSync(join(results, "summary.csv"), toCsv(rows));
+    return rows;
+  };
+  const spentLine = () => {
+    const jobs = [...(spent?.entries() ?? [])].filter(([id]) => Object.values(state.items).some((i) => i.jobId === id)).map(([, t]) => t);
+    const charged = Math.round(jobs.reduce((s, t) => s + t.charged, 0) * 100) / 100, held = Math.round(jobs.reduce((s, t) => s + t.held, 0) * 100) / 100;
+    return { charged, held, text: `整批已扣 ${charged} 积分，冻结中 ${held} 积分` };
+  };
+  if (action === "status") {
+    await readSpent();
+    const rows = writeSummary(), total = spentLine();
+    return print(o, { items: rows, credits: { charged: total.charged, held: total.held } }, () =>
+      [...rows.map((r) => `${r.name}  ${r.job}  ${r.outcome}  ${r.state}  已扣 ${r.charged_credits || 0}  ${r.reason}`), total.text].join("\n"));
+  }
+  if (action !== "run") throw new UsageError("batch 的子命令：run / status");
+  const maxCredits = number(flags, "max-credits"), maxTotal = number(flags, "max-total");
+  if (until === "delivered" && maxCredits === undefined) throw new UsageError("--until delivered 会自动确认制作并扣积分：请用 --max-credits 给单条上限（可再加 --max-total 给整批上限）");
+  const run = client(api.target, { batch: state.batch, onWait: waitNote(o) });
+  const team = await teamId(run);
+  const deliveredFiles = ["final.mp4", "PLAN.md", "quote.json", "poster.jpg"], planFiles = ["PLAN.md", "quote.json"];
+  const batchApi           = {
+    create: (item) => createRemake(run, team, item),
+    job: (id) => run.json("GET", `/api/jobs/${id}`),
+    quote: (id) => run.json("GET", `/api/jobs/${id}/quote`),
+    approve: (id) => run.json("POST", `/api/jobs/${id}/approve`, {}),
+    collect: (id, dir, delivered) => download(run, id, dir, delivered ? deliveredFiles : planFiles),
+  };
+  if (!o.json) console.error(`批次 ${state.batch}：${items.length} 条，同时跑 ${number(flags, "concurrency") ?? 2} 条，跑到${until === "plan" ? "脚本和报价" : "成片"}。进度存在 ${statePath(manifest)}`);
+  await runBatch(items, state, batchApi, { concurrency: Math.max(1, number(flags, "concurrency") ?? 2), until, results, pollMs: 30_000,
+    ...(maxCredits !== undefined ? { maxCredits } : {}), ...(maxTotal !== undefined ? { maxTotal } : {}),
+    log: (line) => { if (!o.json) console.error(line); }, save: (s) => { saveState(manifest, s); writeSummary(); } });
+  await readSpent().catch((error         ) => { if (!o.json) console.error(`没读到实际扣费：${(error         ).message}（稍后 groove batch status 再看）`); });
+  const rows = writeSummary(), total = spentLine();
+  print(o, { batch: state.batch, results, items: rows, credits: { charged: total.charged, held: total.held } }, () => [`批次 ${state.batch} 完成，结果在 ${results}（summary.csv）`,
+    ...rows.map((r) => `${r.name}  ${r.outcome}  ${r.job}  已扣 ${r.charged_credits || 0}  ${r.reason}`), total.text].join("\n"));
+}
+
+function need(value                    , what        )         {
+  if (!value) throw new UsageError(`缺少${what}。运行 groove help 查看用法`);
+  return value;
+}
+
+main(process.argv.slice(2)).catch((error         ) => {
+  const usage = error instanceof UsageError;
+  console.error(`错误：${(error         ).message}`);
+  process.exit(usage ? 2 : 1);
+});
