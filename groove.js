@@ -14,6 +14,8 @@ import { CLI_VERSION } from "./version.js";
 import { loadState, readManifest, runBatch, saveState, statePath, summary, toCsv } from "./lib/batch.js";
                                                       
 import { byJob, grouped, holdingsOf, sinceOf, spendSince, totals } from "./lib/usage.js";
+import { ESTIMATE_MARGIN, withMargin } from "./shared/margin.js";
+import { estimateOf } from "./lib/batch.js";
                                             
 
 
@@ -49,11 +51,11 @@ const HELP = `groove —— Groove 复刻流程的命令行
   groove jobs list [--limit N]
   groove jobs show <任务id> [--wait [--until plan|delivered]]
   groove jobs quote <任务id>
-  groove jobs approve <任务id> --max-credits N [--note "…"]
+  groove jobs approve <任务id> --max-credits N [--note "…"]    按预估 × 1.5 判断是否超过 N（多退少补）
   groove jobs answer <任务id> [--answer <问题id>=<回答>]… [--note "…"] [--product 图]… [--footage 视频]… [--skip]
   groove jobs revise <任务id> "<怎么改脚本>" [--product 图]… [--footage 视频]…
   groove jobs edit <任务id> "<成片怎么改>" [--footage 视频]…
-  groove jobs download <任务id> [--to 目录] [--files final.mp4,PLAN.md,quote.json]
+  groove jobs download <任务id> [--to 目录] [--files final.mp4,PLAN.md,ANALYSIS.md,quote.json]
 
 批量评测
   groove batch run <清单.json|.jsonl|.csv|.yaml> [--concurrency 2] [--until plan|delivered]
@@ -328,16 +330,17 @@ async function jobs(api        , action                    , rest          , fla
   }
   if (action === "quote") {
     const q = await api.json                                                                                                   ("GET", `/api/jobs/${id}/quote`);
-    return print(o, q, () => (q.estimate ? `制作预计约 ${q.estimate.typical ?? q.estimate.maxCredits} 积分，最多 ${q.estimate.maxCredits} 积分（多退少补）` : q.estimateError ?? "报价已生成，但没有积分估算"));
+    return print(o, q, () => (q.estimate ? `制作预计约 ${estimateOf(q.estimate)} 积分（多退少补，按实际用量结算）` : q.estimateError ?? "报价已生成，但没有积分估算"));
   }
   if (action === "approve") {
     const cap = number(flags, "max-credits");
     if (cap === undefined) throw new UsageError("确认制作会扣积分：用 --max-credits N 写明最多愿意花多少积分");
-    const q = await api.json                                                ("GET", `/api/jobs/${id}/quote`);
+    const q = await api.json                                                                           ("GET", `/api/jobs/${id}/quote`);
     if (!q.estimate) throw new Error("还拿不到积分估算，不能确认；稍后再试");
-    if (Number(q.estimate.maxCredits) > cap) throw new Error(`报价最多 ${q.estimate.maxCredits} 积分，超过 --max-credits ${cap}，没有确认`);
+    const estimate = estimateOf(q.estimate), counted = withMargin(estimate);
+    if (counted > cap) throw new Error(`制作预计约 ${estimate} 积分，多退少补可能超出，按 ${ESTIMATE_MARGIN} 倍余量算 ${counted}，超过 --max-credits ${cap}，没有确认`);
     const j = await api.json     ("POST", `/api/jobs/${id}/approve`, { ...(text(flags, "note") ? { note: text(flags, "note") } : {}) });
-    return print(o, j, () => `已确认制作（最多 ${q.estimate .maxCredits} 积分）：${stateName(j.state)}`);
+    return print(o, j, () => `已确认制作（预计约 ${estimate} 积分，多退少补）：${stateName(j.state)}`);
   }
   if (action === "answer") {
     const answers = list(flags, "answer").map((a) => {
@@ -357,7 +360,7 @@ async function jobs(api        , action                    , rest          , fla
     return print(o, j, () => `${action === "revise" ? "已开始改脚本" : "已开始修改成片"}：${stateName(j.state)}`);
   }
   if (action === "download") {
-    const names = (text(flags, "files") ?? "final.mp4,PLAN.md,quote.json,poster.jpg").split(",").map((s) => s.trim()).filter(Boolean);
+    const names = (text(flags, "files") ?? "final.mp4,PLAN.md,ANALYSIS.md,quote.json,poster.jpg").split(",").map((s) => s.trim()).filter(Boolean);
     const paths = await download(api, id, resolve(text(flags, "to") ?? id), names);
     return print(o, { files: paths }, () => (paths.length ? paths.join("\n") : "没有可下载的文件（脚本或成片还没出来）"));
   }
@@ -398,7 +401,7 @@ async function batch(api        , action                    , rest          , fl
   if (until === "delivered" && maxCredits === undefined) throw new UsageError("--until delivered 会自动确认制作并扣积分：请用 --max-credits 给单条上限（可再加 --max-total 给整批上限）");
   const run = client(api.target, { batch: state.batch, onWait: waitNote(o) });
   const team = await teamId(run);
-  const deliveredFiles = ["final.mp4", "PLAN.md", "quote.json", "poster.jpg"], planFiles = ["PLAN.md", "quote.json"];
+  const deliveredFiles = ["final.mp4", "PLAN.md", "ANALYSIS.md", "quote.json", "poster.jpg"], planFiles = ["PLAN.md", "ANALYSIS.md", "quote.json"];
   const batchApi           = {
     create: (item) => createRemake(run, team, item),
     job: (id) => run.json("GET", `/api/jobs/${id}`),

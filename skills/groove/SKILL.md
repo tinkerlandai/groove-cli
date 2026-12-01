@@ -34,8 +34,10 @@ relay Chinese messages to the user as they are.
    `groove jobs show <id>` and relay their answers: `groove jobs answer <id> --answer q1="…" [--note …] [--product x.jpg]`,
    or `--skip` to let the director decide. Do not invent answers for the user in a one-off job.
 5. **Script and quote**: at `plan_ready`, `groove jobs download <id> --files PLAN.md,quote.json` and `groove jobs quote <id>`.
-   Tell the user the estimate (约 X 积分，最多 Y 积分) before approving.
-6. **Approve**: `groove jobs approve <id> --max-credits <Y or the user's cap>`. It refuses when the quote is over the cap.
+   Tell the user the estimate (预计约 X 积分，多退少补) before approving: it is an estimate, settled on actual use, not a
+   ceiling.
+6. **Approve**: `groove jobs approve <id> --max-credits <the user's cap>`. It counts the step at its estimate × 1.5 (room
+   for 多退少补) and refuses when that is over the cap; say so when it refuses, and never raise the cap without the user.
    Only approve after the user agreed to that spend, or under a cap the user gave for this task. The final charge can
    differ from the estimate (多退少补); `groove jobs show <id>` prints what was actually charged.
 7. **Wait and download**: `groove jobs show <id> --wait --until delivered`, then `groove jobs download <id> --to <dir>`

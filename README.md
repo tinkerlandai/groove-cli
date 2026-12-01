@@ -17,7 +17,7 @@ groove version
 
 ## 登录
 
-1. 打开 https://groove.work →「团队」→「API 密钥」，生成一个密钥。只有团队所有者能生成，密钥只显示一次，以 `gk_live_` 开头。生成时可以设置积分上限，这个密钥最多只能花这么多积分。
+1. 打开 https://groove.work →「团队」→「API 密钥」，生成一个密钥。只有团队所有者能生成，密钥只显示一次，以 `gk_live_` 开头。生成时可以设置积分上限：每一步开始前，按这一步的预估 × 1.5 判断会不会超过上限，超过就不开始；已用到上限后不再开始任何花积分的步骤。
 2. 运行 `groove login --env prod`，粘贴密钥。密钥保存在 `~/.config/groove/config.json`，文件权限 0600。
 
 在 CI 里也可以不登录，直接设置环境变量 `GROOVE_ENV=prod` 和 `GROOVE_API_KEY=gk_live_…`。
@@ -36,6 +36,8 @@ groove jobs approve <任务id> --max-credits 60
 groove jobs show <任务id> --wait --until delivered
 groove jobs download <任务id> --to ./out
 ```
+
+报价是预估，按实际用量多退少补，不是封顶价。`--max-credits` 和 `--max-total` 按预估 × 1.5 判断，给多退少补留出余量；自动质检触发的返工不收费。
 
 完整命令见 `groove help` 和 `skills/groove/references/commands.md`。
 

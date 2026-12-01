@@ -39,12 +39,14 @@ Options (same as the website's 原片复刻 form):
 Then:
 - `groove jobs list [--limit N]`
 - `groove jobs show <id> [--wait [--until plan|delivered]]`
-- `groove jobs quote <id>` — 约 X 积分，最多 Y 积分
-- `groove jobs approve <id> --max-credits N [--note "…"]` — refuses when the quote's maximum is over N
+- `groove jobs quote <id>` — 预计约 X 积分（多退少补）: an estimate, settled on actual use
+- `groove jobs approve <id> --max-credits N [--note "…"]` — counts the step at its estimate × 1.5 (room for 多退少补)
+  and refuses when that is over N
 - `groove jobs answer <id> [--answer <questionId>=<text>]… [--note "…"] [--product|--screen|--footage <file>]… [--skip]`
 - `groove jobs revise <id> "<instruction>" [files]` — new script version (before approval)
 - `groove jobs edit <id> "<instruction>" [files]` — new video version (after delivery)
-- `groove jobs download <id> [--to dir] [--files final.mp4,PLAN.md,quote.json,poster.jpg]`
+- `groove jobs download <id> [--to dir] [--files final.mp4,PLAN.md,ANALYSIS.md,quote.json,poster.jpg]` — ANALYSIS.md is the director's reading of
+  the reference (shots, speech, music), for evaluation
 
 ## States
 queued → starting → planning → (plan_question ↔ answers) → plan_ready → (approve) → queued_produce → starting_produce →
