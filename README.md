@@ -22,12 +22,13 @@ groove version
 
 在 CI 里也可以不登录，直接设置环境变量 `GROOVE_ENV=prod` 和 `GROOVE_API_KEY=gk_live_…`。
 
-密钥以生成它的人的身份为团队工作，照常扣团队积分。它不能管理密钥、买积分、管理成员或账号。不用了就在「团队」页吊销。
+密钥以生成它的人的身份为团队工作，照常扣团队积分。它不能管理密钥、买积分、管理成员或账号。不用了就在「API 与命令行」页吊销。
 
 ## 常用命令
 
 ```bash
 groove whoami                       # 账号、团队，以及密钥的积分上限、已用、剩余
+groove releases                     # 网站发布过的版本（版本号、提交、上线时间），* 是现在线上的
 groove credits                      # 团队积分：可用、冻结中、即将过期
 groove usage --since 7d             # 花费明细：按任务 / 找爆款 / 品牌汇总
 groove jobs create --url https://www.tiktok.com/@x/video/123 --language 中文 --wait
@@ -37,7 +38,7 @@ groove jobs show <任务id> --wait --until delivered
 groove jobs download <任务id> --to ./out
 ```
 
-报价是预估，按实际用量多退少补，不是封顶价。`--max-credits` 和 `--max-total` 按预估 × 1.5 判断，给多退少补留出余量；自动质检触发的返工不收费。
+报价是预估，按实际用量多退少补，不是封顶价。`--max-credits` 和 `--max-total` 按预估 × 1.5 判断，给多退少补留出余量；自动质检触发的返工（重新生成、重新剪辑）也按实际用量计费。整个任务失败（视频没有交付、找爆款一批没跑完）不收费：冻结的积分退回，视频任务的制作费用全部退回；已扣的脚本费用不退，但重跑这个任务时不再收脚本费。你自己停止的任务按已用量收费。
 
 完整命令见 `groove help` 和 `skills/groove/references/commands.md`。
 

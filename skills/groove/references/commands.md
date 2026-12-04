@@ -6,7 +6,10 @@ All commands take `--env dev|prod` (default: the last login) and `--json`. Exit 
 - `groove version` — this CLI's version
 - `groove login --env prod [--key gk_live_…]` — key from https://groove.work → 团队 → API 密钥. Saved to `~/.config/groove/config.json` (mode 0600).
   Or set `GROOVE_ENV` and `GROOVE_API_KEY` (CI).
-- `groove whoami` — account, team, site version, and the key's 积分上限 / used / left
+- `groove whoami` — account, team, site version and what a job started now runs on (commit, rules' hash, Skill snapshot),
+  and the key's 积分上限 / used / left
+- `groove releases [--limit N]` — the site's releases, newest first: version, commit and when it went live (UTC); `*` marks
+  the one the site runs now. Each job's version is in `groove jobs show`.
 - `groove credits` — available, held (frozen for running work) and the next expiry
 - `groove usage [--since 7d] [--job <id>] [--batch <manifest>] [--detail] [--limit N]` — what was spent, summed per job /
   找爆款 batch / brand with its stages (写脚本, 生成视频, 修改成片, 初筛, 精判…); `--detail` lists every record. Ends with the
@@ -24,21 +27,22 @@ All commands take `--env dev|prod` (default: the last login) and `--json`. Exit 
 - `groove discover show <discoveryId> [--wait]` — picks with `ref` = `<discoveryId>:<candidateId>`
 
 ## Jobs
-`groove jobs create` — exactly one reference:
-- `--url <link>` (TikTok, 抖音, Instagram, YouTube, X…), `--file <video>` (uploaded), or `--candidate <discoveryId>:<candidateId>`
+`groove jobs create` — at most one reference to remake (主参考):
+- `--url <link>` (TikTok, Instagram, YouTube, X, 抖音, 快手, 小红书, B站, 微博, 西瓜视频; share links and the apps' share text work too), `--file <video>` (uploaded), or `--candidate <discoveryId>:<candidateId>`
+- none of them: 多视频编排 — no video's structure is copied; the director arranges a new video (15–30 s, 9:16 unless the note says otherwise) from what each `--reference` lends. Needs at least one `--reference` with `--use borrow`
 
 Options (same as the website's 原片复刻 form):
 - `--brand <brandId>` remake inside a brand; `--use-brand` to put the brand in (its product photos and `--selling-point "…"` come along)
 - `--note "…"` 补充要求; `--language 中文`; `--duration "15 秒以内"`; `--style "…"`
-- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5 | minimax-h3` (生成模型)
+- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5-flash | seedance-2.5 | minimax-h3` (生成模型)
 - `--director sonnet | opus | haiku | gemini-…` (脚本模型); `--resolution 480p|720p|1080p`; `--keyframes` (关键帧预览)
 - `--avatar <image>` 人物形象 (needs `--avatar-rights`: 我确认有权使用此人物形象); `--product <image>`…; `--screen <image>`… 产品界面; `--footage <video|image>`… 剪进成片的素材
-- `--reference <video file or link>`… 其他视频, each followed by its own `--segment 3-8`, `--aspects camera,pacing` (look, camera, pacing, story, sound) and `--use borrow|cut` (借鉴 / 剪进成片), matched by position
+- `--reference <video file or link>`… 其他视频, each followed by its own `--segment 3-8`, `--aspects camera,pacing` (look, camera, pacing, story, sound) `--use borrow|cut` (借鉴 / 剪进成片) and `--ref-note "…"` (说明), matched by position
 - `--wait` waits for the script (or the director's questions)
 
 Then:
 - `groove jobs list [--limit N]`
-- `groove jobs show <id> [--wait [--until plan|delivered]]`
+- `groove jobs show <id> [--wait [--until plan|delivered]]` — state, and each phase's version and fingerprint (commit, rules, Skill snapshot, director, video models)
 - `groove jobs quote <id>` — 预计约 X 积分（多退少补）: an estimate, settled on actual use
 - `groove jobs approve <id> --max-credits N [--note "…"]` — counts the step at its estimate × 1.5 (room for 多退少补)
   and refuses when that is over N
@@ -51,3 +55,4 @@ Then:
 ## States
 queued → starting → planning → (plan_question ↔ answers) → plan_ready → (approve) → queued_produce → starting_produce →
 producing → finalizing → delivered. Also blocked (production stopped; see `error`) and failed.
+

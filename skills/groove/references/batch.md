@@ -35,7 +35,7 @@ JSON (array or `{ "items": [...] }`), JSON Lines, CSV (header row; list fields s
   brand: product-5c7d…             # with useBrand: true to put the brand in
 ```
 
-Fields: `url` | `file` | `candidate` (exactly one), `name`, `brand`, `useBrand`, `note`, `sellingPoints`, `language`,
+Fields: `url` | `file` | `candidate` (at most one; none is 多视频编排, which needs a `reference` to borrow from), `name`, `brand`, `useBrand`, `note`, `sellingPoints`, `language`,
 `duration`, `style`, `model`, `director`, `resolution`, `keyframes`, `avatar`, `avatarRights`, `product`, `screen`,
 `footage`, `reference`.
 
@@ -43,6 +43,8 @@ Fields: `url` | `file` | `candidate` (exactly one), `name`, `brand`, `useBrand`,
 
 `<results>/summary.csv` and `summary.json`, one row per item:
 `name, input, job, state, outcome (done | needs_approval | needs_answer | failed | skipped | running), reason, version,
-quote_credits, approved, plan_minutes, total_minutes, outputs, error`.
+commit, rules, snapshot, director, video_models, quote_credits, approved, plan_minutes, total_minutes, outputs, error`.
 Each item's files are in `<results>/<name>/`: `PLAN.md`, `ANALYSIS.md` (the director's reading of the reference) and `quote.json`, plus `final.mp4` and `poster.jpg` once delivered.
-`version` is the site version the job's latest phase ran on, for comparing releases.
+`version` is the site version the job's latest phase ran on, for comparing releases; `commit`, `rules` (the director
+rules' hash), `snapshot` (the Skill snapshot), `director` and `video_models` are that phase's fingerprint, so two runs of
+the same version with different rules, Skill or models are told apart. `groove jobs show <id>` lists every phase's.
