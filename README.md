@@ -33,6 +33,7 @@ groove credits                      # 团队积分：可用、冻结中、即将
 groove usage --since 7d             # 花费明细：按任务 / 找爆款 / 品牌汇总
 groove jobs create --url https://www.tiktok.com/@x/video/123 --language 中文 --wait
 groove jobs quote <任务id>
+groove jobs model <任务id> happywan        # 可选：脚本不重写，换个生成模型，报价跟着变
 groove jobs approve <任务id> --max-credits 60
 groove jobs show <任务id> --wait --until delivered
 groove jobs download <任务id> --to ./out

@@ -40,7 +40,9 @@ relay Chinese messages to the user as they are.
 5. **Script and quote**: at `plan_ready`, `groove jobs download <id> --files PLAN.md,quote.json` and `groove jobs quote <id>`.
    Tell the user the estimate (预计约 X 积分，多退少补) before approving: it is an estimate, settled on actual use, not a
    ceiling.
-6. **Approve**: `groove jobs approve <id> --max-credits <the user's cap>`. It counts the step at its estimate × 1.5 (room
+   To make the same script on another video model, `groove jobs model <id> <model>` (free; the script stays, the
+   quote and estimate follow the new model; a script that model cannot take is refused and stays as it was).
+6. **Approve**: `groove jobs approve <id> --max-credits <the user's cap> [--model <model>]`. It counts the step at its estimate × 1.5 (room
    for 多退少补) and refuses when that is over the cap; say so when it refuses, and never raise the cap without the user.
    Only approve after the user agreed to that spend, or under a cap the user gave for this task. The final charge can
    differ from the estimate (多退少补); `groove jobs show <id>` prints what was actually charged.

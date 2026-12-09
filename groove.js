@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
-import { UsageError, bool, list, number, parseArgs, text } from "./lib/args.js";
+import { UsageError, bool, list, number, parseArgs, text, unknownFlags } from "./lib/args.js";
                                            
 import { ApiError, client } from "./lib/client.js";
                                               
@@ -44,7 +44,7 @@ const HELP = [`groove —— Groove 复刻流程的命令行
   groove jobs create [--url <链接> | --file <视频> | --candidate <批次id>:<视频id>]   都不给：多视频编排，按各 --reference 的片段重新编排
       [--brand <品牌id> [--use-brand] [--selling-point "…"]…] [--note "…"]
       [--language 中文] [--duration "15 秒以内"] [--style "…"]
-      [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2.5-flash|seedance-2-fast|minimax-h3] [--director sonnet|opus|…]
+      [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2.5-flash|seedance-2-fast|minimax-h3|happywan-prime|happywan] [--director sonnet|opus|…]
       [--resolution 480p|720p|1080p] [--keyframes]
       [--avatar 图] [--avatar-rights] [--product 图]… [--screen 图]… [--footage 视频]…
       [--reference 视频或链接 [--segment 3-8] [--aspects camera,pacing] [--use borrow|cut] [--ref-note "…"]]…
@@ -52,7 +52,8 @@ const HELP = [`groove —— Groove 复刻流程的命令行
   groove jobs list [--limit N]
   groove jobs show <任务id> [--wait [--until plan|delivered]]
   groove jobs quote <任务id>
-  groove jobs approve <任务id> --max-credits N [--note "…"]    按预估 × 1.5 判断是否超过 N（多退少补）
+  groove jobs model <任务id> <生成模型>                         脚本不重写，换一个生成模型（报价跟着变）
+  groove jobs approve <任务id> --max-credits N [--model <生成模型>] [--note "…"]    按预估 × 1.5 判断是否超过 N（多退少补）
   groove jobs answer <任务id> [--answer <问题id>=<回答>]… [--note "…"] [--product 图]… [--footage 视频]… [--skip]
   groove jobs revise <任务id> "<怎么改脚本>" [--product 图]… [--footage 视频]…
   groove jobs edit <任务id> "<成片怎么改>" [--footage 视频]…
@@ -94,6 +95,9 @@ async function main(argv          )                {
   const [group, action, ...rest] = positionals;
   if (group === "version" || bool(flags, "version")) { console.log(CLI_VERSION); return; }
   if (!group || group === "help" || bool(flags, "help")) { console.log(HELP); return; }
+  const stray = unknownFlags(HELP, positionals, flags);
+  if (stray) throw new UsageError(`groove ${stray.command} 不认识 ${stray.unknown.map((f) => `--${f}`).join("、")}（它接受：${
+    stray.allowed.map((f) => `--${f}`).join(" ") || "无"}；通用：--env --json）。可能是命令行版本旧了：groove version 看版本，按 README 更新`);
   if (group === "login") return login(flags, o);
   const api = client(target(text(flags, "env")), { ...(text(flags, "batch") ? { batch: text(flags, "batch")  } : {}), onWait: waitNote(o) });
   switch (group) {
@@ -348,9 +352,16 @@ async function jobs(api        , action                    , rest          , fla
     const q = await api.json                                                                                                   ("GET", `/api/jobs/${id}/quote`);
     return print(o, q, () => (q.estimate ? `制作预计约 ${estimateOf(q.estimate)} 积分（多退少补，按实际用量结算）` : q.estimateError ?? "报价已生成，但没有积分估算"));
   }
+  if (action === "model") {
+    const model = need(rest[1], "生成模型");
+    const j = await api.json     ("POST", `/api/jobs/${id}/model`, { model });
+    const q = await api.json                                                                           ("GET", `/api/jobs/${id}/quote`);
+    return print(o, { ...j, estimate: q.estimate }, () => `已换成 ${model}，脚本不变${q.estimate ? `；制作预计约 ${estimateOf(q.estimate)} 积分` : ""}`);
+  }
   if (action === "approve") {
     const cap = number(flags, "max-credits");
     if (cap === undefined) throw new UsageError("确认制作会扣积分：用 --max-credits N 写明最多愿意花多少积分");
+    if (text(flags, "model")) await api.json     ("POST", `/api/jobs/${id}/model`, { model: text(flags, "model") });
     const q = await api.json                                                                           ("GET", `/api/jobs/${id}/quote`);
     if (!q.estimate) throw new Error("还拿不到积分估算，不能确认；稍后再试");
     const estimate = estimateOf(q.estimate), counted = withMargin(estimate);
@@ -380,7 +391,7 @@ async function jobs(api        , action                    , rest          , fla
     const paths = await download(api, id, resolve(text(flags, "to") ?? id), names);
     return print(o, { files: paths }, () => (paths.length ? paths.join("\n") : "没有可下载的文件（脚本或成片还没出来）"));
   }
-  throw new UsageError("jobs 的子命令：create / list / show / quote / approve / answer / revise / edit / download");
+  throw new UsageError("jobs 的子命令：create / list / show / quote / model / approve / answer / revise / edit / download");
 }
 
 async function batch(api        , action                    , rest          , flags       , o     )                {

@@ -34,7 +34,13 @@ All commands take `--env dev|prod` (default: the last login) and `--json`. Exit 
 Options (same as the website's 原片复刻 form):
 - `--brand <brandId>` remake inside a brand; `--use-brand` to put the brand in (its product photos and `--selling-point "…"` come along)
 - `--note "…"` 补充要求; `--language 中文`; `--duration "15 秒以内"`; `--style "…"`
-- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5-flash | seedance-2.5 | minimax-h3` (生成模型)
+- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5-flash | seedance-2.5 | minimax-h3 | happywan-prime | happywan` (生成模型)
+  - `happywan-prime` / `happywan`: Alibaba's HappyWan (Prime is the faster tier). 480p, 720p or 1080p; priced per second at
+    the resolution (CNY 0.45 / 0.9 / 1.8 for Prime, 0.3 / 0.6 / 1.2 for HappyWan, plus the usual markup). HappyWan itself
+    renders up to 45 s in one generation, but in Groove one take is at most 30 s (its takes are written as Seedance 2.5
+    takes): a longer video is made of several takes. Several scenes or fast cuts in one take come out soft; the director
+    splits them into separate takes, which costs the same per second. A real person's photo works as a reference image
+    (`--avatar`), with no registration.
 - `--director sonnet | opus | haiku | gemini-…` (脚本模型); `--resolution 480p|720p|1080p`; `--keyframes` (关键帧预览)
 - `--avatar <image>` 人物形象 (needs `--avatar-rights`: 我确认有权使用此人物形象); `--product <image>`…; `--screen <image>`… 产品界面; `--footage <video|image>`… 剪进成片的素材
 - `--reference <video file or link>`… 其他视频, each followed by its own `--segment 3-8`, `--aspects camera,pacing` (look, camera, pacing, story, sound) `--use borrow|cut` (借鉴 / 剪进成片) and `--ref-note "…"` (说明), matched by position
