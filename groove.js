@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -15,6 +16,8 @@ import { buildLine, loadState, readManifest, runBatch, saveState, statePath, sum
                                                                 
 import { byJob, grouped, holdingsOf, sinceOf, spendSince, totals } from "./lib/usage.js";
 import { ESTIMATE_MARGIN, withMargin } from "./shared/margin.js";
+import { POST_DONE, accountLine, exactTimes, hashtagsOf, orderLine, postLine, postState, schedule } from "./lib/publish.js";
+                                                                      
 import { estimateOf } from "./lib/batch.js";
                                             
 
@@ -62,7 +65,26 @@ const HELP = [`groove —— Groove 复刻流程的命令行
 批量评测
   groove batch run <清单.json|.jsonl|.csv|.yaml> [--concurrency 2] [--until plan|delivered]
       [--max-credits N] [--max-total N] [--results 目录] [--batch 标签]
-  groove batch status <清单>`,
+  groove batch status <清单>
+
+账号（TikTok 号由 Groove 养好后交付，归团队所有；只有充值过的团队能买；买号、代发费和写文案都计入密钥的积分上限）
+  groove accounts list [--brand <品牌id>]          团队的号：状态、现在能不能发、服务哪些品牌、今天已排几条；买号的单和价格
+  groove accounts show <账号id>                    一个号的历史、最近的帖子和告警
+  groove accounts buy 1|4 [--yes]                  买号（价格以 accounts list 显示的为准，默认 300 积分 / 个、1000 积分 / 4 个），
+                                                  不加 --yes 只显示要扣多少积分；从团队积分扣，没现成的号约 3–4 天养好后交付
+  groove accounts cancel <订单id>                  取消没交付完的单，没交付的号退回积分
+
+发布（每发出一条扣 10 积分代发费，以价目表为准，发布成功才扣；一条视频最多发 3 个号）
+  groove publish create --brand <品牌id> (--job <任务id> | --file <视频>)
+      [--caption "…"] [--hashtag <词>]… [--brand-tag <品牌词>] [--auto-caption]
+      [--accounts 1-3 | --account <账号id>…] [--at <账号id>=<时间>]…
+                                                  排期发布：交付的复刻或本地视频；--auto-caption 按品牌写文案（扣少量积分）；
+                                                  不给 --at 由系统挑号和时段；团队开了「发布前确认」时帖子会等你 publish approve
+  groove publish list [--since 30d] [--status queued,succeeded]   团队的帖子：状态、账号、时间、链接、最新数据
+  groove publish show <帖子id> [--wait]            一条帖子；--wait 等到发布成功或失败
+  groove publish approve <帖子id> [--caption "…"] [--hashtag <词>]…   确认发布（可顺手改文案）
+  groove publish cancel <帖子id>                   取消还没发出的帖子
+  groove publish plan                              团队的发布规则：每号每天几条、间隔、时段、是否要确认`,
   "通用：--env dev|prod 选环境，--json 输出 JSON。退出码：0 成功，1 出错，2 用法不对。"].join("\n\n");
 
                              
@@ -115,6 +137,8 @@ async function main(argv          )                {
     case "discover": return discover(api, action, rest, flags, o);
     case "jobs": return jobs(api, action, rest, flags, o);
     case "batch": return batch(api, action, rest, flags, o);
+    case "accounts": return accounts(api, action, rest, flags, o);
+    case "publish": return publish(api, action, rest, flags, o);
     default: throw new UsageError(`不认识的命令：${group}。运行 groove help 查看用法`);
   }
 }
@@ -444,6 +468,123 @@ async function batch(api        , action                    , rest          , fl
   const rows = writeSummary(), total = spentLine();
   print(o, { batch: state.batch, results, items: rows, credits: { charged: total.charged, held: total.held } }, () => [`批次 ${state.batch} 完成，结果在 ${results}（summary.csv）`,
     ...rows.map((r) => `${r.name}  ${r.outcome}  ${r.job}  已扣 ${r.charged_credits || 0}  ${r.reason}`), total.text].join("\n"));
+}
+
+async function handles(api        )                               {
+  return new Map((await api.json          ("GET", "/api/accounts")).accounts.map((a) => [a.id, a.handle]));
+}
+
+async function accounts(api        , action                    , rest          , flags       , o     )                {
+  if (action === "list") {
+    const [d, brandList] = await Promise.all([api.json          ("GET", "/api/accounts"), api.json                                 ("GET", "/api/brands")]);
+    const brand = text(flags, "brand");
+    const own = d.accounts.filter((a) => !brand || !a.brandIds?.length || a.brandIds.includes(brand));
+    const names = new Map(brandList.map((b) => [b.id, b.name ?? b.id]));
+    return print(o, { ...d, accounts: own }, () => [
+      ...(own.length ? own.map((a) => accountLine(a, d.room[a.id], names)) : ["还没有号：groove accounts buy 1 买一个"]),
+      ...(d.orders.length ? ["", "买号的单：", ...d.orders.map(orderLine)] : []),
+      ...(d.alerts.length ? ["", "告警：", ...d.alerts.map((x) => `${x.level}  @${d.accounts.find((a) => a.id === x.accountId)?.handle ?? x.accountId}  ${x.message}`)] : []),
+      "", d.prices ? `价格：${d.prices[1]} 积分 / 个，${d.prices[4]} 积分 / 4 个` : "价格：按价目表收积分",
+      ...(d.canBuy === false ? ["团队还没充值过，暂时不能买号：先到网站「积分」页充值"] : [])].join("\n"));
+  }
+  if (action === "show") {
+    const id = need(rest[0], "账号 id");
+    const a = await api.json                                                                                                
+                                                                                          ("GET", `/api/accounts/${id}`);
+    const self = new Map([[a.id, a.handle]]);
+    return print(o, a, () => [accountLine(a, undefined, new Map()),
+      ...(a.events.length ? ["", "历史：", ...a.events.slice(-10).map((e) => `${e.at.slice(0, 16).replace("T", " ")}  ${e.from && e.from !== e.to ? `${e.from} → ` : ""}${e.to}  ${e.reason}`)] : []),
+      ...(a.tasks.filter((t) => t.input && "caption" in t.input).length ? ["", "帖子：", ...a.tasks.filter((t) => t.input && "caption" in t.input).slice(0, 10).map((t) => postLine(t, self))] : []),
+      ...(a.alerts.length ? ["", "告警：", ...a.alerts.map((x) => `${x.level}  ${x.message}${x.closedAt ? "（已处理）" : ""}`)] : [])].join("\n"));
+  }
+  if (action === "buy") {
+    const quantity = Number(need(rest[0], "数量（1 或 4）"));
+    if (quantity !== 1 && quantity !== 4) throw new UsageError("一次买 1 个或 4 个");
+    const d = await api.json          ("GET", "/api/accounts");
+    const price = d.prices?.[quantity];
+    if (d.canBuy === false) throw new Error("团队还没充值过，暂时不能买号：先到网站「积分」页充值");
+    if (!bool(flags, "yes")) {
+      return print(o, { quantity, credits: price ?? null, placed: false },
+        () => `买 ${quantity} 个 TikTok 号要 ${price ?? "（价目表里的价格）"} 积分，从团队积分扣。确认就加 --yes：groove accounts buy ${quantity} --yes`);
+    }
+    const order = await api.json                                                                                                                        (
+      "POST", "/api/accounts/orders", { platform: "tiktok", quantity, requestId: randomUUID() });
+    return print(o, order, () => `已下单 ${order.id}：${order.quantity} 个，${order.charge?.credits ? `扣了 ${order.charge.credits} 积分，` : ""}已交付 ${order.delivered}/${order.quantity}${
+      order.delivered < order.quantity ? "，其余的养好后（约 3–4 天）自动交付，groove accounts list 查看" : ""}`);
+  }
+  if (action === "cancel") {
+    const id = need(rest[0], "订单 id");
+    const order = await api.json                                                                     ("PATCH", `/api/accounts/orders/${id}`, { action: "cancel" });
+    return print(o, order, () => `订单 ${order.id} 已取消：已交付的 ${order.delivered} 个留在团队，其余退回积分`);
+  }
+  throw new UsageError("accounts 的子命令：list / show / buy / cancel");
+}
+
+async function publish(api        , action                    , rest          , flags       , o     )                {
+  if (action === "create") {
+    const brandId = text(flags, "brand");
+    if (!brandId) throw new UsageError("给 --brand <品牌id>（groove brands list 查看）");
+    const file = text(flags, "file");
+    const r = await schedule(api, file ? await teamId(api) : "", {
+      brandId, ...(text(flags, "job") ? { jobId: text(flags, "job")  } : {}), ...(file ? { file: resolve(file) } : {}),
+      ...(text(flags, "caption") !== undefined ? { caption: text(flags, "caption")  } : {}), hashtags: hashtagsOf(list(flags, "hashtag")),
+      ...(text(flags, "brand-tag") ? { brandTag: text(flags, "brand-tag") .replace(/^#/u, "") } : {}),
+      ...(number(flags, "accounts") !== undefined ? { accounts: number(flags, "accounts")  } : {}), accountIds: list(flags, "account"),
+      ...(exactTimes(list(flags, "at")) ? { at: exactTimes(list(flags, "at"))  } : {}), autoCaption: bool(flags, "auto-caption"),
+    }, (line) => { if (!o.json) console.error(line); });
+    const names = await handles(api);
+    const waiting = r.tasks.some((t) => t.status === "awaiting_approval");
+    return print(o, r, () => [`文案：${r.caption} ${r.hashtags.map((h) => `#${h}`).join(" ")}`,
+      ...r.tasks.map((t) => postLine(t, names)),
+      ...(r.missing ? [`有 ${r.missing} 个号没排上：能发的号不够，或这条视频已经在这些号上发过`] : []),
+      ...(!r.tasks.length ? ["一条也没排上：groove accounts list 看看号能不能发"] : []),
+      ...(waiting ? ["团队开了发布前确认：groove publish approve <帖子id> 确认后才会发"] : [])].join("\n"));
+  }
+  if (action === "list") {
+    const since = sinceOf(text(flags, "since") ?? "30d") , statuses = list(flags, "status").flatMap((s) => s.split(",")).filter(Boolean);
+    const [posts, names] = await Promise.all([api.json        ("GET", "/api/accounts/publish"), handles(api)]);
+    const shown = posts.filter((p) => (p.scheduleAt >= since || p.createdAt >= since) && (!statuses.length || statuses.includes(p.status)))
+      .sort((a, b) => b.scheduleAt.localeCompare(a.scheduleAt));
+    return print(o, shown, () => shown.map((p) => postLine(p, names)).join("\n") || "没有帖子");
+  }
+  if (action === "plan") {
+    const p = await api.json      ("GET", "/api/accounts/plan");
+    return print(o, p, () => [`每个号每天最多 ${p.perAccountDaily} 条，两条至少隔 ${p.minGapHours} 小时`,
+      `发布时段（号所在地时间）：${p.windows.map(([a, b]) => `${a}:00–${b}:00`).join("、")}`,
+      p.approval ? "发布前要团队确认（groove publish approve）" : "排好就发，不用确认", "改规则请到网站「分发」页"].join("\n"));
+  }
+  const id = need(rest[0], "帖子 id");
+  const one = async () => {
+    const p = (await api.json        ("GET", "/api/accounts/publish")).find((x) => x.id === id);
+    if (!p) throw new Error(`找不到帖子 ${id}（只列最近 30 天和已排期的）`);
+    return p;
+  };
+  if (action === "show") {
+    let p = await one();
+    if (bool(flags, "wait")) {
+      let delay = 15_000, last = "";
+      while (!POST_DONE.has(p.status)) {
+        if (p.status !== last && !o.json) console.error(`帖子 ${id}：${postState(p.status)}，排在 ${p.scheduleAt.replace("T", " ").slice(0, 16)} UTC`);
+        last = p.status;
+        await new Promise((r) => setTimeout(r, delay));
+        delay = Math.min(120_000, Math.round(delay * 1.5));
+        p = await one();
+      }
+    }
+    const names = o.json ? new Map                () : await handles(api);
+    return print(o, p, () => postLine(p, names));
+  }
+  if (action === "approve") {
+    const hashtags = hashtagsOf(list(flags, "hashtag"));
+    const p = await api.json      ("PATCH", `/api/accounts/tasks/${id}`, { action: "approve",
+      ...(text(flags, "caption") !== undefined ? { caption: text(flags, "caption") } : {}), ...(hashtags.length ? { hashtags } : {}) });
+    return print(o, p, () => `已确认：${postState(p.status)}，排在 ${p.scheduleAt.replace("T", " ").slice(0, 16)} UTC`);
+  }
+  if (action === "cancel") {
+    const p = await api.json      ("PATCH", `/api/accounts/tasks/${id}`, { action: "cancel" });
+    return print(o, p, () => `帖子 ${p.id}：${postState(p.status)}`);
+  }
+  throw new UsageError("publish 的子命令：create / list / show / approve / cancel / plan");
 }
 
 function need(value                    , what        )         {

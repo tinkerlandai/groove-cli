@@ -35,3 +35,20 @@ export function usageOf(operation        )        {
 }
 
 const sourceId = (candidateId        ) => candidateId.replace(/^[a-z_]+_(?=[\w-]+$)/u, "");
+
+export function taskOf(operation        )         {
+  const op = operation.replace(/^run:/u, ""), p = op.split(":");
+  if (p[0] === "job" || p[0] === "discovery") return `${p[0]}:${p[1] ?? ""}`;
+  if (p[0] === "brand") return p.slice(0, ["probe", "expand", "regenerate"].includes(p[2] ?? "") ? 4 : 3).join(":");
+  if (p[0] === "caption") return p.slice(0, 3).join(":");
+  return op;
+}
+
+export function taskUsage(task        )        {
+  const [kind, id = "", run = ""] = task.split(":");
+  if (kind === "job") return { stage: text("视频制作", "Video production"), jobId: id };
+  if (kind === "discovery") return { stage: text("找爆款", "Discover"), discoveryId: id };
+  if (kind === "brand") return { stage: BRAND[run] ?? text("品牌分析", "Brand analysis"), brandId: id };
+  if (kind === "caption") return { stage: text("发布 · 写文案", "Post · Caption"), brandId: id };
+  return { stage: text("其他", "Other") };
+}

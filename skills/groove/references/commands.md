@@ -58,6 +58,25 @@ Then:
 - `groove jobs download <id> [--to dir] [--files final.mp4,PLAN.md,ANALYSIS.md,quote.json,poster.jpg]` — ANALYSIS.md is the director's reading of
   the reference (shots, speech, music), for evaluation
 
+## Accounts and publishing (CLI 1.3)
+TikTok accounts are warmed up by Groove on cloud phones and delivered to the team. Only a team that has topped up credits
+may buy them (403 otherwise). What a key schedules, buys and has captioned counts toward its 积分上限 (402 once it would pass it). Every post Groove sends costs the publish fee
+(10 credits by default, the pricebook's `fixed.publish`), charged only once it is out.
+
+- `groove accounts list [--brand <id>]` — accounts (status, whether each can post now, brands, today's posts/limit), orders, prices
+- `groove accounts show <accountId>` — history, recent posts, alerts
+- `groove accounts buy 1|4 [--yes]` — without `--yes` only prints the price (300 / 1000 credits by default); with it, orders and charges
+- `groove accounts cancel <orderId>` — undelivered accounts' credits go back
+- `groove publish create --brand <id> (--job <jobId> | --file <video>) [--caption "…"] [--hashtag x]… [--brand-tag x] [--auto-caption]
+  [--accounts 1-3 | --account <accountId>…] [--at <accountId>=<time>]…` — schedules one video on up to 3 accounts. Captions:
+  no links, no @, at most 2 emoji, 3–5 hashtags (no #fyp/#viral), the brand tag exactly once. `--auto-caption` has the site write them.
+- `groove publish list [--since 30d] [--status a,b]` / `groove publish show <postId> [--wait]` — status, link, latest views
+- `groove publish approve <postId> [--caption …] [--hashtag …]` — when the team's rules ask for approval (status awaiting_approval)
+- `groove publish cancel <postId>` · `groove publish plan` — the team's rules (change them on the website)
+
+Post states: awaiting_approval → queued → running → succeeded (or failed / needs_intervention, which Groove's ops settle).
+no_account: no account could take it (buy one; it is placed once one can). awaiting_credits: paused until the team tops up.
+
 ## States
 queued → starting → planning → (plan_question ↔ answers) → plan_ready → (approve) → queued_produce → starting_produce →
 producing → finalizing → delivered. Also blocked (production stopped; see `error`) and failed.

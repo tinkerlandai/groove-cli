@@ -1,6 +1,6 @@
 ---
 name: groove
-description: Make short-video remakes with Groove (groove.work) from the terminal through the `groove` CLI — set up a brand, find trending videos (找爆款), remake a reference video (script → quote → production → download), answer the director's questions, revise scripts or finished videos, check credits and spending, and run batches for capability evaluation. Use when the user asks to remake/复刻 a video with Groove, run Groove from the command line, or evaluate Groove on many videos.
+description: Make short-video remakes with Groove (groove.work) from the terminal through the `groove` CLI — set up a brand, find trending videos (找爆款), remake a reference video (script → quote → production → download), answer the director's questions, revise scripts or finished videos, check credits and spending, buy TikTok accounts and publish videos to them, and run batches for capability evaluation. Use when the user asks to remake/复刻 a video with Groove, run Groove from the command line, publish/发布 a video to TikTok through Groove, or evaluate Groove on many videos.
 ---
 
 # Groove CLI
@@ -54,6 +54,15 @@ relay Chinese messages to the user as they are.
 8. **Changes**: `groove jobs revise <id> "怎么改脚本"` before approval; `groove jobs edit <id> "成片怎么改"` after delivery.
    Both cost credits; say so first.
 
+## Publishing
+
+To post a delivered remake (or the user's own video) to TikTok: `groove accounts list` (needs accounts that can post; if
+there are none, say so — buying costs 300 credits each and needs the user's go-ahead: run `groove accounts buy 1` without
+`--yes` first and show the price), then `groove publish create --brand <id> --job <jobId> --auto-caption` (or the user's
+own `--caption` and 3–5 `--hashtag`). Each post that goes out costs 10 credits; say so before scheduling many. If posts
+come back awaiting_approval, show the caption and approve only when the user agrees (`groove publish approve <id>`).
+`groove publish show <id> --wait` waits until it is out and prints the link. Commands: `references/commands.md`.
+
 ## Batch evaluation
 
 For evaluating Groove on many references, write a manifest and use `groove batch run` — see `references/batch.md` for the
@@ -74,7 +83,10 @@ format, flags and result files. Rules:
 - 401 / 密钥无效: the key was revoked, is for the other site, or its maker left the team — ask for a new key.
 - 402 积分上限 / 积分不足: the key's cap or the team's credits would be passed — tell the user; do not retry. Only the team
   owner can make a key with a higher cap (the API 与命令行 page, /developers) or add credits.
-- 403 API 密钥不能用于这个操作: that action is website-only (keys, buying credits, team, accounts).
+- 403 API 密钥不能用于这个操作: that action is website-only (keys, buying credits, the team, changing accounts or the publishing rules).
+- 403 团队充值过才能买号: tell the user as it is; buying needs a top-up first.
+- Publishing counts toward the key's 积分上限: the fees of posts it scheduled (charged or still due), accounts it bought and captions;
+  a 402 on `publish create` or `accounts buy` means the key's cap is reached.
 - 426: the CLI is too old — reinstall it (step 1), then rerun.
 - 429: the key's rate limit (new jobs per minute/hour, jobs running at once). The CLI already waits and retries a few
   times; if it still fails, wait for running jobs to finish and rerun (a batch resumes).
