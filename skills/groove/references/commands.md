@@ -34,7 +34,7 @@ All commands take `--env dev|prod` (default: the last login) and `--json`. Exit 
 Options (same as the website's 原片复刻 form):
 - `--brand <brandId>` remake inside a brand; `--use-brand` to put the brand in (its product photos and `--selling-point "…"` come along)
 - `--note "…"` 补充要求; `--language 中文`; `--duration "15 秒以内"`; `--style "…"`
-- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5-flash | seedance-2.5 | minimax-h3 | happywan-prime | happywan` (生成模型)
+- `--model seedance-2-mini | seedance-2-fast | seedance-2 | seedance-2.5-flash | seedance-2.5 | minimax-h3 | happywan-prime | happywan` (生成模型). Without `--model`: `happywan` (`seedance-2-mini` while HappyWan isn't offered)
   - `happywan-prime` / `happywan`: Alibaba's HappyWan (Prime is the faster tier). 480p, 720p or 1080p; priced per second at
     the resolution (CNY 0.45 / 0.9 / 1.8 for Prime, 0.3 / 0.6 / 1.2 for HappyWan, plus the usual markup). HappyWan itself
     renders up to 45 s in one generation, but in Groove one take is at most 30 s (its takes are written as Seedance 2.5
