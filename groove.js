@@ -47,7 +47,7 @@ const HELP = [`groove —— Groove 复刻流程的命令行
   groove jobs create [--url <链接> | --file <视频> | --candidate <批次id>:<视频id>]   都不给：多视频编排，按各 --reference 的片段重新编排
       [--brand <品牌id> [--use-brand] [--selling-point "…"]…] [--note "…"]
       [--language 中文] [--duration "15 秒以内"] [--style "…"]
-      [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2.5-flash|seedance-2-fast|minimax-h3|happywan-prime|happywan] [--director sonnet|opus|…]
+      [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2.5-flash|seedance-2-fast|minimax-h3|happywan-prime|happywan|muse-video-2] [--director sonnet|opus|…]
       [--resolution 480p|720p|1080p] [--keyframes]
       [--avatar 图] [--avatar-rights] [--product 图]… [--screen 图]… [--footage 视频]…
       [--reference 视频或链接 [--segment 3-8] [--aspects camera,pacing] [--use borrow|cut] [--ref-note "…"]]…
