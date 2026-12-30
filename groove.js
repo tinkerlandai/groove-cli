@@ -48,8 +48,9 @@ const HELP = [`groove —— Groove 复刻流程的命令行
       [--brand <品牌id> [--use-brand] [--selling-point "…"]…] [--note "…"]
       [--language 中文] [--duration "15 秒以内"] [--style "…"]
       [--model seedance-2-mini|seedance-2|seedance-2.5|seedance-2.5-flash|seedance-2-fast|minimax-h3|happywan-prime|happywan|muse-video-2] [--director sonnet|opus|…]
-      [--resolution 480p|720p|1080p] [--keyframes]
+      [--resolution 480p|720p|1080p] [--keyframes] [--station vectrust] [--video-analysis | --no-video-analysis]
       [--avatar 图] [--avatar-rights] [--product 图]… [--screen 图]… [--footage 视频]…
+      （产品图最多 6 张、人物形象 4 张、产品界面 8 张，素材合计最多 12 个）
       [--reference 视频或链接 [--segment 3-8] [--aspects camera,pacing] [--use borrow|cut] [--ref-note "…"]]…
       [--wait]
   groove jobs list [--limit N]
@@ -310,8 +311,9 @@ function remakeOf(flags       )         {
     ...(text(flags, "note") ? { note: text(flags, "note")  } : {}), ...(list(flags, "selling-point").length ? { sellingPoints: list(flags, "selling-point") } : {}),
     ...(text(flags, "language") ? { language: text(flags, "language")  } : {}), ...(text(flags, "duration") ? { duration: text(flags, "duration")  } : {}),
     ...(text(flags, "style") ? { style: text(flags, "style")  } : {}), ...(text(flags, "model") ? { model: text(flags, "model")  } : {}),
-    ...(text(flags, "director") ? { director: text(flags, "director")  } : {}), ...(text(flags, "resolution") ? { resolution: text(flags, "resolution")  } : {}),
+    ...(text(flags, "director") ? { director: text(flags, "director")  } : {}), ...(text(flags, "resolution") ? { resolution: text(flags, "resolution")  } : {}), ...(text(flags, "station") ? { station: text(flags, "station")  } : {}),
     ...(bool(flags, "keyframes") ? { keyframes: true } : {}), ...(bool(flags, "avatar-rights") ? { avatarRights: true } : {}),
+    ...(typeof flags["video-analysis"] === "boolean" ? { videoAnalysis: flags["video-analysis"] } : {}),
     assets: [...filesAs(flags, "avatar", "avatar"), ...filesAs(flags, "product", "product"), ...filesAs(flags, "screen", "screen"), ...filesAs(flags, "footage", "footage"), ...references(flags)],
   };
 }

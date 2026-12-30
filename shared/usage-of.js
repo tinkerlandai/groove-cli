@@ -1,9 +1,9 @@
 
-                                       
+                                              
 
                                                                                                               
 
-const text = (zh        , en        )       => ({ zh, en });
+const text = (zh        , en        )       => ({ "zh-Hans": zh, en });
 const JOB                       = {
   plan: text("视频制作 · 写脚本", "Video · Script"),
   produce: text("视频制作 · 生成视频", "Video · Production"),
